@@ -3,7 +3,7 @@ import { Server } from 'socket.io';
 import { createApp, corsOptions } from './app.js';
 import { loadApps } from './apps.js';
 import { createSocketAuth } from './auth.js';
-import { SOCKET_PATH, loadConfig } from './config.js';
+import { loadConfig, socketPathFor } from './config.js';
 import { registerGenericHandlers } from './generic.js';
 import { log } from './log.js';
 import { registerPowerLoopHandlers } from './powerloop.js';
@@ -13,9 +13,10 @@ export function createRealtimeServer(config, apps) {
   const presence = createPresence();
   const app = createApp(config, presence, apps);
   const httpServer = http.createServer(app);
+  const socketPath = socketPathFor(config.basePath || '');
 
   const io = new Server(httpServer, {
-    path: SOCKET_PATH,
+    path: socketPath,
     cors: corsOptions(config),
     maxHttpBufferSize: 64 * 1024,
   });
@@ -28,7 +29,7 @@ export function createRealtimeServer(config, apps) {
     socket.on('disconnect', () => presence.leaveAll(socket));
   });
 
-  return { app, httpServer, io, presence, apps, config };
+  return { app, httpServer, io, presence, apps, config, socketPath };
 }
 
 export function start() {
@@ -55,7 +56,8 @@ export function start() {
     log('listening', {
       port: config.port,
       node: process.version,
-      socketPath: SOCKET_PATH,
+      socketPath: server.socketPath,
+      basePath: config.basePath || '/',
       nodeEnv: config.nodeEnv,
       apps: Array.from(apps.keys()),
     });

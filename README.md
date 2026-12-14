@@ -105,6 +105,7 @@ All Power Loop volunteers share the room `powerloop:team:<teamId>`.
 | `PL_POWERLOOP_NOTIFY_SECRET` | legacy | Power Loop alias |
 | `PL_AI_NOTIFY_SECRET` | legacy | Power Loop AI alias |
 | `PL_REALTIME_TEAM_ID` | no | Power Loop default team (`default`) |
+| `RT_BASE_PATH` | no | mount the service under a path (e.g. `/rt`); empty = root |
 | `RT_ALLOWED_ORIGINS` | no | extra CORS origins, comma-separated |
 | `PORT` | no | local 3000; cPanel/Passenger provides it |
 | `NODE_ENV` | no | `production` on the server |
@@ -156,6 +157,26 @@ Health: `curl http://localhost:3000/healthz`
 
 Passenger may idle-restart the app; clients reconnect automatically. This is a
 notification channel — no data is lost.
+
+---
+
+## Path-mounted deployment (current MilesWeb panel)
+
+This hosting panel can only proxy a Node app on a URL path of the website's
+domain, not on a separate subdomain. Current deployment:
+
+- Panel: **Path `/rt`**, Port `3000`, WebSocket upgrade on.
+- Env: `RT_BASE_PATH=/rt`.
+- External URLs:
+  - Health: `https://themidwayjourney.org/rt/healthz`
+  - Sockets: `wss://themidwayjourney.org` + path `/rt/app/socket.io`
+  - Power Loop notify: `https://themidwayjourney.org/rt/app/powerloop/notify`
+    and `/rt/app/ai/notify`
+  - Generic notify: `https://themidwayjourney.org/rt/app/notify/<app>`
+
+If the proxy strips `/rt` before forwarding, set `RT_BASE_PATH` empty and keep
+the same external URLs (the `/rt` prefix lives in the clients and notify URLs).
+Health answers at both `/healthz` and `/<base>/healthz` for diagnosis.
 
 ---
 
