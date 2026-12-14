@@ -21,7 +21,7 @@ export function loadConfig(env = process.env) {
   const extraOrigins = splitList(env.PL_REALTIME_ALLOWED_ORIGINS || env.RT_ALLOWED_ORIGINS);
   return {
     nodeEnv: env.NODE_ENV || 'development',
-    port: Number(env.PORT || 4100),
+    port: Number(env.PORT || 3000),
     teamIdDefault: env.PL_REALTIME_TEAM_ID || 'default',
     allowedOrigins: [...new Set([...DEFAULT_ORIGINS, ...extraOrigins])],
   };

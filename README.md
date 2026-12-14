@@ -106,7 +106,7 @@ All Power Loop volunteers share the room `powerloop:team:<teamId>`.
 | `PL_AI_NOTIFY_SECRET` | legacy | Power Loop AI alias |
 | `PL_REALTIME_TEAM_ID` | no | Power Loop default team (`default`) |
 | `RT_ALLOWED_ORIGINS` | no | extra CORS origins, comma-separated |
-| `PORT` | no | local 4100; cPanel/Passenger provides it |
+| `PORT` | no | local 3000; cPanel/Passenger provides it |
 | `NODE_ENV` | no | `production` on the server |
 
 Generate secrets with `openssl rand -hex 32`. Never commit `.env`.
@@ -133,11 +133,11 @@ No rooms, apps or handlers need to be registered in code.
 ```bash
 npm install
 cp .env.example .env      # fill secrets for at least one app
-npm run dev               # http://localhost:4100
+npm run dev               # http://localhost:3000
 npm test                  # 10 contract tests (multi-app isolation included)
 ```
 
-Health: `curl http://localhost:4100/healthz`
+Health: `curl http://localhost:3000/healthz`
 → `{ ok, uptimeSec, apps, rooms, sockets, members }`.
 
 ---
