@@ -14,7 +14,7 @@ export function createHealthRouter({ presence, apps, basePath = '' }) {
       members: counts.members,
       basePath: basePath || '/',
       notifyMounts: basePath ? [`${basePath}/app`, '/app'] : ['/app'],
-      release: 'multi-app-v1',
+      release: 'multi-app-v2',
     });
   });
 

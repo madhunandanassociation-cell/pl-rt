@@ -51,5 +51,12 @@ export function loadApps(env = process.env) {
     }
   }
 
+  // Every app's AI bridge defaults to its notify secret unless explicitly
+  // configured. Without this, RT_* deployments (the production style) would
+  // have an empty aiNotifySecret and /app/ai/notify would always return 503.
+  for (const app of apps.values()) {
+    if (!app.aiNotifySecret) app.aiNotifySecret = app.notifySecret;
+  }
+
   return apps;
 }

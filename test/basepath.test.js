@@ -159,6 +159,22 @@ test('powerloop adapter keeps its path under the base', async () => {
     });
     assert.equal(stripped.status, 200);
     assert.equal((await stripped.json()).broadcast, true);
+
+    // The AI bridge defaults to the notify secret when no separate AI secret
+    // is configured (the production RT_* env style).
+    const aiEvent = once(client, 'ai:update');
+    const aiResponse = await fetch(`${baseUrl}${BASE}/app/ai/notify`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-ai-notify-secret': PL_NOTIFY,
+      },
+      body: JSON.stringify({ volunteerId: 'v-base', chatId: '000001', text: 'hi', status: 'done' }),
+    });
+    assert.equal(aiResponse.status, 200);
+    const aiUpdate = await aiEvent;
+    assert.equal(aiUpdate.chatId, '000001');
+    assert.equal(aiUpdate.status, 'done');
   } finally {
     client.close();
     await delay(50);
