@@ -27,21 +27,31 @@ export function createApp(config, presence, apps) {
   app.use(cors(corsOptions(config)));
   app.use(express.json({ limit: '64kb' }));
 
-  app.use(base || '/', createHealthRouter({ presence, apps }));
-  if (base) app.use('/', createHealthRouter({ presence, apps }));
-  app.use(`${base}/app`, createGenericNotifyRouter({ apps, presence }));
+  app.use(base || '/', createHealthRouter({ presence, apps, basePath: base }));
+  if (base) app.use('/', createHealthRouter({ presence, apps, basePath: base }));
+
+  // The hosting proxy strips the mount path for plain HTTP requests while
+  // WebSocket upgrades keep it. Mount the HTTP notify routes under BOTH the
+  // prefixed and the stripped path so either proxy behaviour works.
+  const httpMounts = base ? [`${base}/app`, '/app'] : ['/app'];
+  const genericNotify = createGenericNotifyRouter({ apps, presence });
+  for (const mount of httpMounts) app.use(mount, genericNotify);
 
   const powerloop = apps.get('powerloop');
   if (powerloop) {
-    app.use(`${base}/app`, createPowerLoopNotifyRouter({
+    const powerloopNotify = createPowerLoopNotifyRouter({
       app: powerloop,
       presence,
       teamIdDefault: config.teamIdDefault,
-    }));
-    app.use(`${base}/app`, createPowerLoopAiRouter({
+    });
+    const powerloopAi = createPowerLoopAiRouter({
       app: powerloop,
       teamIdDefault: config.teamIdDefault,
-    }));
+    });
+    for (const mount of httpMounts) {
+      app.use(mount, powerloopNotify);
+      app.use(mount, powerloopAi);
+    }
   }
 
   app.use((req, res) => {

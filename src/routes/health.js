@@ -1,6 +1,6 @@
 import express from 'express';
 
-export function createHealthRouter({ presence, apps }) {
+export function createHealthRouter({ presence, apps, basePath = '' }) {
   const router = express.Router();
 
   router.get('/healthz', (req, res) => {
@@ -12,6 +12,9 @@ export function createHealthRouter({ presence, apps }) {
       rooms: counts.rooms,
       sockets: counts.sockets,
       members: counts.members,
+      basePath: basePath || '/',
+      notifyMounts: basePath ? [`${basePath}/app`, '/app'] : ['/app'],
+      release: 'multi-app-v1',
     });
   });
 

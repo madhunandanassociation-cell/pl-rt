@@ -129,6 +129,36 @@ test('powerloop adapter keeps its path under the base', async () => {
     const ack = await subscribed;
     assert.equal(ack.teamId, 'default');
     assert.equal(ack.online, 1);
+
+    const received = once(client, 'powerloop:file-updated');
+    const response = await fetch(`${baseUrl}${BASE}/app/powerloop/notify`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-powerloop-notify-secret': PL_NOTIFY,
+      },
+      body: JSON.stringify({ updatedBy: 'v-offline', payload: { log: true } }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.success, true);
+    assert.equal(body.broadcast, true);
+    const event = await received;
+    assert.equal(event.updatedBy, 'v-offline');
+    assert.equal(event.log, true);
+
+    // The hosting proxy may strip the base path for plain HTTP requests, so
+    // the notify routes must also answer at the un-prefixed path.
+    const stripped = await fetch(`${baseUrl}/app/powerloop/notify`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-powerloop-notify-secret': PL_NOTIFY,
+      },
+      body: JSON.stringify({ updatedBy: 'v-offline-2', payload: { log: true } }),
+    });
+    assert.equal(stripped.status, 200);
+    assert.equal((await stripped.json()).broadcast, true);
   } finally {
     client.close();
     await delay(50);
