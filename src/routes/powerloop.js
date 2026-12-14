@@ -5,8 +5,7 @@ import { powerloopRoomKey } from '../powerloop.js';
 import { secretMatches } from '../secret.js';
 
 /**
- * Power Loop compatibility bridges (legacy URLs kept while its PHP deployment
- * migrates from api.mboard.in):
+ * Power Loop bridges (wire-compatible URLs used by the PHP backend):
  *
  *   POST /app/powerloop/notify   (x-powerloop-notify-secret)
  *   POST /app/ai/notify          (x-ai-notify-secret)

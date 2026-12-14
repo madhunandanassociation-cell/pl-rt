@@ -196,19 +196,21 @@ domain, not on a separate subdomain. Current deployment:
     and `/rt/app/ai/notify`
   - Generic notify: `https://themidwayjourney.org/rt/app/notify/<app>`
 
-If the proxy strips `/rt` before forwarding, set `RT_BASE_PATH` empty and keep
-the same external URLs (the `/rt` prefix lives in the clients and notify URLs).
-Health answers at both `/healthz` and `/<base>/healthz` for diagnosis.
+The panel proxy **strips `/rt` for plain HTTP requests but keeps it for
+WebSocket upgrades**. The server therefore keeps the socket path at
+`/rt/app/socket.io` and mounts the HTTP notify routes at both `/rt/app` and
+`/app`, so either proxy behaviour works. Health answers at both `/healthz` and
+`/rt/healthz`.
 
 ---
 
 ## Power Loop PHP wiring
 
-`socket-token.php` signs `?audience=realtime` tokens with
-`PL_REALTIME_JWT_SECRET` (legacy audience keeps `CHAT_JWT_SECRET` for old app
-builds). `api.php`, `register.php`, `ai-lib.php` read notify targets from
-`PL_REALTIME_NOTIFY_URLS` / `PL_AI_NOTIFY_URLS` (comma-separated) so production
-can dual-notify during cutover. See
+`socket-token.php` signs tokens with `PL_REALTIME_JWT_SECRET` (the old
+M-Board audience was retired in December 2026; `?audience=realtime` is still
+accepted and ignored). `api.php`, `register.php`, `ai-lib.php` read notify
+targets from `PL_REALTIME_NOTIFY_URLS` / `PL_AI_NOTIFY_URLS` (comma-separated
+overrides) and default to this service. See
 `../../REALTIME-MIGRATION-PLAN.md`.
 
 ## Security
