@@ -1,0 +1,27 @@
+{
+  "name": "power-loop-realtime",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Power Loop realtime notification service (Socket.IO + PHP notify bridges)",
+  "type": "module",
+  "main": "app.js",
+  "engines": {
+    "node": ">=20 <=24"
+  },
+  "scripts": {
+    "start": "node app.js",
+    "dev": "node --watch app.js",
+    "test": "node --test",
+    "preflight": "node tools/preflight.mjs"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.0",
+    "express": "^5.2.1",
+    "jsonwebtoken": "^9.0.3",
+    "socket.io": "^4.8.3"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.1"
+  }
+}
