@@ -1,8 +1,8 @@
 {
-  "name": "power-loop-realtime",
+  "name": "pl-rt",
   "version": "1.0.0",
   "private": true,
-  "description": "Power Loop realtime notification service (Socket.IO + PHP notify bridges)",
+  "description": "Organization-wide realtime notification service (multi-app Socket.IO + notify bridges)",
   "type": "module",
   "main": "app.js",
   "engines": {

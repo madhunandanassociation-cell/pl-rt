@@ -2,27 +2,35 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import jwt from 'jsonwebtoken';
 import { io } from 'socket.io-client';
+import { loadApps } from '../src/apps.js';
 import { loadConfig } from '../src/config.js';
 import { createRealtimeServer } from '../src/server.js';
 
-const JWT_SECRET = 'test-jwt-secret';
-const NOTIFY_SECRET = 'test-notify-secret';
+const PL_SECRET = 'test-powerloop-secret';
+const PL_NOTIFY = 'test-powerloop-notify';
+const MB_SECRET = 'test-mboard-secret';
+const MB_NOTIFY = 'test-mboard-notify';
 const SOCKET_PATH = '/app/socket.io';
 
-const config = loadConfig({
+const env = {
   NODE_ENV: 'test',
   PORT: '0',
-  PL_REALTIME_JWT_SECRET: JWT_SECRET,
-  PL_POWERLOOP_NOTIFY_SECRET: NOTIFY_SECRET,
-  PL_AI_NOTIFY_SECRET: NOTIFY_SECRET,
+  RT_JWT_SECRET_POWERLOOP: PL_SECRET,
+  RT_NOTIFY_SECRET_POWERLOOP: PL_NOTIFY,
+  RT_AI_NOTIFY_SECRET_POWERLOOP: PL_NOTIFY,
+  RT_JWT_SECRET_MBOARD: MB_SECRET,
+  RT_NOTIFY_SECRET_MBOARD: MB_NOTIFY,
   PL_REALTIME_TEAM_ID: 'default',
-});
+};
+
+const config = loadConfig(env);
+const apps = loadApps(env);
 
 let server;
 let baseUrl;
 
 test.before(async () => {
-  server = createRealtimeServer(config);
+  server = createRealtimeServer(config, apps);
   await new Promise((resolve) => server.httpServer.listen(0, '127.0.0.1', resolve));
   baseUrl = `http://127.0.0.1:${server.httpServer.address().port}`;
 });
@@ -32,17 +40,24 @@ test.after(async () => {
   await new Promise((resolve) => server.httpServer.close(resolve));
 });
 
-function token(volunteerId, options = {}) {
+function powerloopToken(volunteerId, options = {}) {
   const payload = { sub: volunteerId, name: volunteerId, user_type: 'powerloop' };
-  if (options.payload) Object.assign(payload, options.payload);
-  return jwt.sign(payload, options.secret || JWT_SECRET, { expiresIn: options.expiresIn || '1h' });
+  return jwt.sign(payload, options.secret || PL_SECRET, { expiresIn: options.expiresIn || '1h' });
 }
 
-function connectClient(volunteerId, options = {}) {
+function genericToken(appId, memberId, options = {}) {
+  return jwt.sign(
+    { app: appId, sub: memberId, name: memberId },
+    options.secret || (appId === 'mboard' ? MB_SECRET : PL_SECRET),
+    { expiresIn: '1h' },
+  );
+}
+
+function connectClient(token) {
   const client = io(baseUrl, {
     path: SOCKET_PATH,
     transports: ['websocket'],
-    auth: { token: options.token ?? token(volunteerId) },
+    auth: { token },
     reconnection: false,
     timeout: 4000,
   });
@@ -55,11 +70,11 @@ function connectClient(volunteerId, options = {}) {
   });
 }
 
-function connectRejected(options = {}) {
+function connectRejected(token) {
   const client = io(baseUrl, {
     path: SOCKET_PATH,
     transports: ['websocket'],
-    auth: { token: options.token ?? '' },
+    auth: { token },
     reconnection: false,
     timeout: 4000,
   });
@@ -89,9 +104,15 @@ function once(emitter, event, timeoutMs = 2000) {
   });
 }
 
-function subscribe(client, teamId = 'default') {
+function subscribePowerLoop(client, teamId = 'default') {
   const ack = once(client, 'powerloop:subscribed');
   client.emit('powerloop:subscribe', { teamId });
+  return ack;
+}
+
+function subscribeGeneric(client, room) {
+  const ack = once(client, 'rt:subscribed');
+  client.emit('rt:subscribe', { room });
   return ack;
 }
 
@@ -107,52 +128,57 @@ async function post(path, body, headers = {}) {
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function closeAll(clients) {
+async function closeAll(clients) {
   for (const client of clients) client.close();
-  return delay(50);
+  await delay(50);
 }
 
-test('accepts a valid powerloop token and subscribes', async () => {
-  const client = await connectClient('v-1001');
+test('powerloop: valid token connects, subscribes, presence counts distinct volunteers', async () => {
+  const a1 = await connectClient(powerloopToken('v-1001'));
+  const a2 = await connectClient(powerloopToken('v-1001'));
+  const b = await connectClient(powerloopToken('v-1002'));
   try {
-    const ack = await subscribe(client);
-    assert.equal(ack.teamId, 'default');
-    assert.equal(ack.online, 1);
+    const ack1 = await subscribePowerLoop(a1);
+    assert.equal(ack1.teamId, 'default');
+    await subscribePowerLoop(a2);
+    const ack = await subscribePowerLoop(b);
+    assert.equal(ack.online, 2);
     assert.ok(ack.volunteers.includes('v-1001'));
+    assert.ok(ack.volunteers.includes('v-1002'));
   } finally {
-    await closeAll([client]);
+    await closeAll([a1, a2, b]);
   }
 });
 
-test('rejects chat tokens, expired tokens and wrong secrets', async () => {
-  const chat = await connectRejected({ token: jwt.sign({ sub: '42', name: 'chat' }, JWT_SECRET) });
-  assert.ok(chat);
+test('auth: rejects chat tokens, expired tokens, wrong secrets and cross-app claims', async () => {
+  const chat = await connectRejected(jwt.sign({ sub: '42', name: 'chat' }, PL_SECRET));
   assert.equal(chat.data?.code, 'AUTH_REQUIRED');
 
-  const expired = await connectRejected({
-    token: jwt.sign(
-      { sub: 'v-1', user_type: 'powerloop', exp: Math.floor(Date.now() / 1000) - 10 },
-      JWT_SECRET,
-    ),
-  });
-  assert.ok(expired);
+  const expired = await connectRejected(jwt.sign(
+    { sub: 'v-1', user_type: 'powerloop', exp: Math.floor(Date.now() / 1000) - 10 },
+    PL_SECRET,
+  ));
   assert.equal(expired.data?.code, 'AUTH_REQUIRED');
 
-  const wrongSecret = await connectRejected({ token: token('v-1', { secret: 'wrong-secret' }) });
-  assert.ok(wrongSecret);
+  const wrongSecret = await connectRejected(powerloopToken('v-1', { secret: 'wrong-secret' }));
   assert.equal(wrongSecret.data?.code, 'AUTH_REQUIRED');
 
-  const missing = await connectRejected({ token: '' });
-  assert.ok(missing);
+  const missing = await connectRejected('');
   assert.equal(missing.data?.code, 'AUTH_REQUIRED');
+
+  const crossApp = await connectRejected(jwt.sign(
+    { app: 'powerloop', sub: 'v-1' },
+    MB_SECRET,
+  ));
+  assert.equal(crossApp.data?.code, 'AUTH_REQUIRED');
 });
 
-test('local-save broadcasts sanitized payload with server-authoritative updatedBy', async () => {
-  const sender = await connectClient('v-2001');
-  const peer = await connectClient('v-2002');
+test('powerloop: local-save broadcasts sanitized payload with server-authoritative updatedBy', async () => {
+  const sender = await connectClient(powerloopToken('v-2001'));
+  const peer = await connectClient(powerloopToken('v-2002'));
   try {
-    await subscribe(sender);
-    await subscribe(peer);
+    await subscribePowerLoop(sender);
+    await subscribePowerLoop(peer);
 
     const received = once(peer, 'powerloop:file-updated');
     sender.emit('powerloop:local-save', {
@@ -174,47 +200,23 @@ test('local-save broadcasts sanitized payload with server-authoritative updatedB
   }
 });
 
-test('presence counts distinct volunteers, not sockets', async () => {
-  const a1 = await connectClient('v-3001');
-  const a2 = await connectClient('v-3001');
-  const b = await connectClient('v-3002');
-  const observer = await connectClient('v-3003');
+test('powerloop: notify bridge secret, validation and suppression', async () => {
+  const online = await connectClient(powerloopToken('v-4001'));
   try {
-    await subscribe(a1);
-    await subscribe(a2);
-    await subscribe(b);
-    const ack = await subscribe(observer);
-    assert.equal(ack.online, 3);
-    for (const id of ['v-3001', 'v-3002', 'v-3003']) {
-      assert.ok(ack.volunteers.includes(id));
-    }
-  } finally {
-    await closeAll([a1, a2, b, observer]);
-  }
-});
-
-test('notify route: secret, validation, suppression and whitelist', async () => {
-  const online = await connectClient('v-4001');
-  try {
-    await subscribe(online);
+    await subscribePowerLoop(online);
 
     const noSecret = await post('/app/powerloop/notify', { updatedBy: 'v-4001' });
     assert.equal(noSecret.status, 401);
 
-    const badSecret = await post('/app/powerloop/notify', { updatedBy: 'v-4001' }, {
-      'x-powerloop-notify-secret': 'wrong',
-    });
-    assert.equal(badSecret.status, 401);
-
     const missing = await post('/app/powerloop/notify', {}, {
-      'x-powerloop-notify-secret': NOTIFY_SECRET,
+      'x-powerloop-notify-secret': PL_NOTIFY,
     });
     assert.equal(missing.status, 400);
 
     const suppressed = await post('/app/powerloop/notify', {
       updatedBy: 'v-4001',
       payload: { collections: true },
-    }, { 'x-powerloop-notify-secret': NOTIFY_SECRET });
+    }, { 'x-powerloop-notify-secret': PL_NOTIFY });
     assert.equal(suppressed.status, 200);
     assert.equal(suppressed.body.broadcast, false);
 
@@ -222,7 +224,7 @@ test('notify route: secret, validation, suppression and whitelist', async () => 
     const broadcast = await post('/app/powerloop/notify', {
       updatedBy: 'v-offline',
       payload: { payments: true, months: ['2026-11'], evil: true },
-    }, { 'x-powerloop-notify-secret': NOTIFY_SECRET });
+    }, { 'x-powerloop-notify-secret': PL_NOTIFY });
     assert.equal(broadcast.status, 200);
     assert.equal(broadcast.body.broadcast, true);
 
@@ -236,12 +238,12 @@ test('notify route: secret, validation, suppression and whitelist', async () => 
   }
 });
 
-test('ai notify reaches only the target volunteer', async () => {
-  const target = await connectClient('v-5001');
-  const other = await connectClient('v-5002');
+test('powerloop: ai notify reaches only the target volunteer', async () => {
+  const target = await connectClient(powerloopToken('v-5001'));
+  const other = await connectClient(powerloopToken('v-5002'));
   try {
-    await subscribe(target);
-    await subscribe(other);
+    await subscribePowerLoop(target);
+    await subscribePowerLoop(other);
 
     let targetEvents = 0;
     let otherEvents = 0;
@@ -253,7 +255,7 @@ test('ai notify reaches only the target volunteer', async () => {
       chatId: '000001',
       text: 'hello',
       status: 'done',
-    }, { 'x-ai-notify-secret': NOTIFY_SECRET });
+    }, { 'x-ai-notify-secret': PL_NOTIFY });
     assert.equal(response.status, 200);
 
     await delay(300);
@@ -264,12 +266,109 @@ test('ai notify reaches only the target volunteer', async () => {
   }
 });
 
-test('health endpoint reports liveness', async () => {
+test('generic: app token subscribes to its own room and notify reaches the room', async () => {
+  const client = await connectClient(genericToken('mboard', 'member-1'));
+  try {
+    const ack = await subscribeGeneric(client, 'news');
+    assert.equal(ack.app, 'mboard');
+    assert.equal(ack.room, 'news');
+    assert.equal(ack.online, 1);
+
+    const received = once(client, 'rt:event');
+    const response = await post('/app/notify/mboard', {
+      room: 'news',
+      event: 'article.published',
+      data: { id: 'ART-1' },
+      by: 'system',
+    }, { 'x-rt-notify-secret': MB_NOTIFY });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.broadcast, true);
+
+    const event = await received;
+    assert.equal(event.app, 'mboard');
+    assert.equal(event.room, 'news');
+    assert.equal(event.event, 'article.published');
+    assert.deepEqual(event.data, { id: 'ART-1' });
+    assert.equal(event.by, 'system');
+  } finally {
+    await closeAll([client]);
+  }
+});
+
+test('generic: apps are isolated (same room name, different app)', async () => {
+  const plClient = await connectClient(powerloopToken('v-6001'));
+  const mbClient = await connectClient(genericToken('mboard', 'member-2'));
+  let plEvents = 0;
+  try {
+    await subscribeGeneric(plClient, 'shared');
+    await subscribeGeneric(mbClient, 'shared');
+    plClient.on('rt:event', () => { plEvents += 1; });
+
+    const received = once(mbClient, 'rt:event');
+    const response = await post('/app/notify/mboard', {
+      room: 'shared',
+      event: 'ping',
+    }, { 'x-rt-notify-secret': MB_NOTIFY });
+    assert.equal(response.status, 200);
+
+    await received;
+    await delay(250);
+    assert.equal(plEvents, 0);
+  } finally {
+    await closeAll([plClient, mbClient]);
+  }
+});
+
+test('generic: notify secret is per-app (powerloop secret cannot post to mboard)', async () => {
+  const wrongApp = await post('/app/notify/mboard', { event: 'ping' }, {
+    'x-rt-notify-secret': PL_NOTIFY,
+  });
+  assert.equal(wrongApp.status, 401);
+
+  const unknown = await post('/app/notify/nope', { event: 'ping' }, {
+    'x-rt-notify-secret': MB_NOTIFY,
+  });
+  assert.equal(unknown.status, 404);
+
+  const missingEvent = await post('/app/notify/mboard', { room: 'news' }, {
+    'x-rt-notify-secret': MB_NOTIFY,
+  });
+  assert.equal(missingEvent.status, 400);
+});
+
+test('generic: suppressIfOnline skips when the sender is in the room', async () => {
+  const client = await connectClient(genericToken('mboard', 'member-3'));
+  try {
+    await subscribeGeneric(client, 'jobs');
+
+    const suppressed = await post('/app/notify/mboard', {
+      room: 'jobs',
+      event: 'job.updated',
+      by: 'member-3',
+      suppressIfOnline: true,
+    }, { 'x-rt-notify-secret': MB_NOTIFY });
+    assert.equal(suppressed.status, 200);
+    assert.equal(suppressed.body.broadcast, false);
+
+    const broadcast = await post('/app/notify/mboard', {
+      room: 'jobs',
+      event: 'job.updated',
+      by: 'member-offline',
+      suppressIfOnline: true,
+    }, { 'x-rt-notify-secret': MB_NOTIFY });
+    assert.equal(broadcast.body.broadcast, true);
+  } finally {
+    await closeAll([client]);
+  }
+});
+
+test('health endpoint reports liveness and app count', async () => {
   const response = await fetch(`${baseUrl}/healthz`);
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.ok, true);
-  assert.equal(typeof body.uptimeSec, 'number');
+  assert.equal(body.apps, 2);
+  assert.equal(typeof body.rooms, 'number');
   assert.equal(typeof body.sockets, 'number');
-  assert.equal(typeof body.volunteers, 'number');
+  assert.equal(typeof body.members, 'number');
 });

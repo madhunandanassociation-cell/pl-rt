@@ -1,6 +1,6 @@
 import express from 'express';
 
-export function createHealthRouter({ presence }) {
+export function createHealthRouter({ presence, apps }) {
   const router = express.Router();
 
   router.get('/healthz', (req, res) => {
@@ -8,8 +8,10 @@ export function createHealthRouter({ presence }) {
     res.json({
       ok: true,
       uptimeSec: Math.round(process.uptime()),
+      apps: apps.size,
+      rooms: counts.rooms,
       sockets: counts.sockets,
-      volunteers: counts.volunteers,
+      members: counts.members,
     });
   });
 

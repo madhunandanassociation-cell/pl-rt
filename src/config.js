@@ -18,14 +18,11 @@ export function splitList(value) {
 }
 
 export function loadConfig(env = process.env) {
-  const extraOrigins = splitList(env.PL_REALTIME_ALLOWED_ORIGINS);
+  const extraOrigins = splitList(env.PL_REALTIME_ALLOWED_ORIGINS || env.RT_ALLOWED_ORIGINS);
   return {
     nodeEnv: env.NODE_ENV || 'development',
     port: Number(env.PORT || 4100),
-    jwtSecret: env.PL_REALTIME_JWT_SECRET || '',
-    notifySecret: env.PL_POWERLOOP_NOTIFY_SECRET || '',
-    aiNotifySecret: env.PL_AI_NOTIFY_SECRET || env.PL_POWERLOOP_NOTIFY_SECRET || '',
-    teamId: env.PL_REALTIME_TEAM_ID || 'default',
+    teamIdDefault: env.PL_REALTIME_TEAM_ID || 'default',
     allowedOrigins: [...new Set([...DEFAULT_ORIGINS, ...extraOrigins])],
   };
 }

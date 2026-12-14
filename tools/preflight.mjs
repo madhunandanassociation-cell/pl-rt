@@ -1,8 +1,9 @@
 /**
- * WebSocket/auth preflight for a deployed realtime server.
+ * WebSocket/auth preflight for a deployed realtime server (Power Loop app).
  *
  * Usage:
- *   PL_REALTIME_JWT_SECRET=<shared secret> node tools/preflight.mjs [url]
+ *   RT_JWT_SECRET_POWERLOOP=<secret> node tools/preflight.mjs [url]
+ *   PL_REALTIME_JWT_SECRET=<secret>  node tools/preflight.mjs [url]
  *
  * Defaults to wss://rt.themidwayjourney.org. Exits non-zero on failure.
  */
@@ -10,9 +11,9 @@ import { io } from 'socket.io-client';
 import jwt from 'jsonwebtoken';
 
 const url = (process.argv[2] || 'wss://rt.themidwayjourney.org').replace(/\/+$/, '');
-const secret = process.env.PL_REALTIME_JWT_SECRET || '';
+const secret = process.env.RT_JWT_SECRET_POWERLOOP || process.env.PL_REALTIME_JWT_SECRET || '';
 if (!secret) {
-  console.error('PL_REALTIME_JWT_SECRET is required.');
+  console.error('RT_JWT_SECRET_POWERLOOP (or PL_REALTIME_JWT_SECRET) is required.');
   process.exit(2);
 }
 

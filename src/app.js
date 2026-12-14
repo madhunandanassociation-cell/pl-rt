@@ -1,8 +1,8 @@
 import express from 'express';
 import cors from 'cors';
-import { createAiNotifyRouter } from './routes/ai.js';
 import { createHealthRouter } from './routes/health.js';
-import { createPowerLoopNotifyRouter } from './routes/notify.js';
+import { createGenericNotifyRouter } from './routes/notify.js';
+import { createPowerLoopAiRouter, createPowerLoopNotifyRouter } from './routes/powerloop.js';
 
 export function corsOptions(config) {
   return {
@@ -16,7 +16,7 @@ export function corsOptions(config) {
   };
 }
 
-export function createApp(config, presence) {
+export function createApp(config, presence, apps) {
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -26,16 +26,21 @@ export function createApp(config, presence) {
   app.use(cors(corsOptions(config)));
   app.use(express.json({ limit: '64kb' }));
 
-  app.use('/', createHealthRouter({ presence }));
-  app.use('/app', createPowerLoopNotifyRouter({
-    notifySecret: config.notifySecret,
-    presence,
-    teamIdDefault: config.teamId,
-  }));
-  app.use('/app', createAiNotifyRouter({
-    aiNotifySecret: config.aiNotifySecret,
-    teamIdDefault: config.teamId,
-  }));
+  app.use('/', createHealthRouter({ presence, apps }));
+  app.use('/app', createGenericNotifyRouter({ apps, presence }));
+
+  const powerloop = apps.get('powerloop');
+  if (powerloop) {
+    app.use('/app', createPowerLoopNotifyRouter({
+      app: powerloop,
+      presence,
+      teamIdDefault: config.teamIdDefault,
+    }));
+    app.use('/app', createPowerLoopAiRouter({
+      app: powerloop,
+      teamIdDefault: config.teamIdDefault,
+    }));
+  }
 
   app.use((req, res) => {
     res.status(404).json({ success: false, message: 'Route not found' });

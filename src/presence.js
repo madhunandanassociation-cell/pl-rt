@@ -1,82 +1,104 @@
-export const roomOf = (teamId) => `powerloop:team:${teamId}`;
-
+/**
+ * Presence is keyed by internal room id. Adapters decide room naming:
+ *   - generic apps: `${appId}:room:${room}`
+ *   - powerloop:    `powerloop:team:${teamId}`
+ *
+ * A member with N sockets counts once; counts are exposed per room so each
+ * protocol can emit its own presence event shape.
+ */
 export function createPresence() {
-  const teamSockets = new Map();
-  const teamVolunteers = new Map();
+  const rooms = new Map();
+  const socketRooms = new Map();
 
-  function getTeamSocketCount(teamId) {
-    return teamSockets.get(teamId)?.size || 0;
-  }
-
-  function getOnlineCount(teamId) {
-    return teamVolunteers.get(teamId)?.size || 0;
-  }
-
-  function getOnlineVolunteers(teamId) {
-    return Array.from(teamVolunteers.get(teamId)?.keys() || []);
-  }
-
-  function isVolunteerOnline(teamId, volunteerId) {
-    return !!teamVolunteers.get(teamId)?.has(volunteerId);
-  }
-
-  function broadcastOnline(io, teamId) {
-    io.to(roomOf(teamId)).emit('powerloop:online-count', {
-      teamId,
-      online: getOnlineCount(teamId),
-      volunteers: getOnlineVolunteers(teamId),
-    });
-  }
-
-  function join(io, socket, teamId) {
-    socket.join(roomOf(teamId));
-    if (!teamSockets.has(teamId)) teamSockets.set(teamId, new Set());
-    teamSockets.get(teamId).add(socket.id);
-
-    const volunteerId = socket.powerLoopAuth?.volunteerId;
-    if (volunteerId) {
-      if (!teamVolunteers.has(teamId)) teamVolunteers.set(teamId, new Map());
-      const counts = teamVolunteers.get(teamId);
-      counts.set(volunteerId, (counts.get(volunteerId) || 0) + 1);
+  function ensure(roomKey) {
+    if (!rooms.has(roomKey)) {
+      rooms.set(roomKey, { sockets: new Set(), members: new Map() });
     }
-    broadcastOnline(io, teamId);
+    return rooms.get(roomKey);
   }
 
-  function leave(io, socket, teamId) {
-    socket.leave(roomOf(teamId));
-    const sockets = teamSockets.get(teamId);
-    if (sockets) {
-      sockets.delete(socket.id);
-      if (sockets.size === 0) teamSockets.delete(teamId);
+  function roomKeyFor(appId, room) {
+    return `${appId}:room:${room}`;
+  }
+
+  function join(socket, roomKey, memberId) {
+    const room = ensure(roomKey);
+    room.sockets.add(socket.id);
+
+    if (!socketRooms.has(socket.id)) socketRooms.set(socket.id, new Set());
+    socketRooms.get(socket.id).add(roomKey);
+
+    if (memberId) {
+      room.members.set(memberId, (room.members.get(memberId) || 0) + 1);
     }
 
-    const volunteerId = socket.powerLoopAuth?.volunteerId;
-    const counts = teamVolunteers.get(teamId);
-    if (volunteerId && counts) {
-      const remaining = (counts.get(volunteerId) || 1) - 1;
-      if (remaining <= 0) counts.delete(volunteerId);
-      else counts.set(volunteerId, remaining);
-      if (counts.size === 0) teamVolunteers.delete(teamId);
+    socket.join(roomKey);
+  }
+
+  function leave(socket, roomKey) {
+    const joined = socketRooms.get(socket.id);
+    if (!joined || !joined.has(roomKey)) return false;
+
+    joined.delete(roomKey);
+    if (joined.size === 0) socketRooms.delete(socket.id);
+
+    socket.leave(roomKey);
+
+    const room = rooms.get(roomKey);
+    if (!room) return true;
+    room.sockets.delete(socket.id);
+
+    const memberId = socket.rtAuth?.memberId;
+    if (memberId) {
+      const remaining = (room.members.get(memberId) || 1) - 1;
+      if (remaining <= 0) room.members.delete(memberId);
+      else room.members.set(memberId, remaining);
     }
-    broadcastOnline(io, teamId);
+
+    if (room.sockets.size === 0) rooms.delete(roomKey);
+    return true;
+  }
+
+  function keysFor(socketId) {
+    return Array.from(socketRooms.get(socketId) || []);
+  }
+
+  function leaveAll(socket) {
+    for (const roomKey of keysFor(socket.id)) leave(socket, roomKey);
+  }
+
+  function counts(roomKey) {
+    const room = rooms.get(roomKey);
+    if (!room) return { sockets: 0, online: 0, members: [] };
+    return {
+      sockets: room.sockets.size,
+      online: room.members.size,
+      members: Array.from(room.members.keys()),
+    };
+  }
+
+  function isMemberOnline(roomKey, memberId) {
+    return !!rooms.get(roomKey)?.members.has(memberId);
   }
 
   function stats() {
     let sockets = 0;
-    let volunteers = 0;
-    for (const set of teamSockets.values()) sockets += set.size;
-    for (const map of teamVolunteers.values()) volunteers += map.size;
-    return { sockets, volunteers };
+    let members = 0;
+    for (const room of rooms.values()) {
+      sockets += room.sockets.size;
+      members += room.members.size;
+    }
+    return { rooms: rooms.size, sockets, members };
   }
 
   return {
+    roomKeyFor,
     join,
     leave,
-    broadcastOnline,
-    getTeamSocketCount,
-    getOnlineCount,
-    getOnlineVolunteers,
-    isVolunteerOnline,
+    leaveAll,
+    keysFor,
+    counts,
+    isMemberOnline,
     stats,
   };
 }

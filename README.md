@@ -1,25 +1,96 @@
-# Power Loop Realtime
+# pl-rt — Organization Realtime Service
 
-Standalone realtime notification service for the Power Loop Data Lab and Field
-apps. It replaces the Power Loop handlers that previously lived inside the
-M-Board chat server (`api.mboard.in`).
+Shared realtime **notification** server for all Madhunandan Association apps.
+Power Loop (Data Lab + Field) is the first app; every upcoming app can be added
+through environment variables — no server code changes.
 
-- Socket.IO server: `wss://rt.themidwayjourney.org/app/socket.io`
-- Notify bridge for the PHP API: `POST /app/powerloop/notify`
-- Notify bridge for the AI gateway: `POST /app/ai/notify`
+- Socket.IO: `wss://rt.themidwayjourney.org/app/socket.io`
+- Generic notify bridge: `POST /app/notify/:app`
+- Power Loop bridges (compat): `POST /app/powerloop/notify`, `POST /app/ai/notify`
 - Health: `GET /healthz`
 
-This service carries **notifications only**. All data reads/writes still go
-through `https://pl.themidwayjourney.org/app/api.php` (PHP + MariaDB). No
-database, no files, no business logic.
+The service never stores data. Source-of-truth stays in each app's own backend
+(Power Loop: `pl.themidwayjourney.org/app/api.php` + MariaDB).
 
 ---
 
-## Requirements
+## Multi-app model (tenancy)
 
-- Node.js 20–24 (cPanel Node.js app or pm2/systemd)
-- Shared secrets with the PHP deployment (see Environment)
-- TLS/WSS via the hosting proxy (AutoSSL on cPanel)
+Each app gets:
+
+| Per app | How |
+|---|---|
+| Identity | `RT_JWT_SECRET_<APP>` — socket JWTs are verified against its own secret |
+| Server notify | `RT_NOTIFY_SECRET_<APP>` — only this secret can post `/app/notify/<app>` |
+| Rooms | `rt:subscribe { room }` is scoped to `<app>:room:<room>` internally |
+| Presence | counts/members are per app + room |
+
+`<APP>` is `A-Z 0-9 _`; the app id is the suffix lowercased with `_` → `-`
+(e.g. `RT_JWT_SECRET_MBOARD` → app `mboard`).
+
+**Isolation rules:** a token only authenticates for the app whose secret signed
+it; generic tokens must carry an `app` claim; a notify secret never works for
+another app; identical room names in different apps never mix.
+
+Power Loop also keeps its legacy aliases: `PL_REALTIME_JWT_SECRET`,
+`PL_POWERLOOP_NOTIFY_SECRET`, `PL_AI_NOTIFY_SECRET` map to the `powerloop` app.
+
+---
+
+## Protocols
+
+### Generic (`rt:*`) — for every app
+
+Token payload: `{ sub: "<memberId>", app: "<appId>", name?: "<name>" }` (HS256,
+short-lived; mint it in the app's own backend).
+
+| Direction | Event | Payload |
+|---|---|---|
+| C→S | `rt:subscribe` | `{ room }` |
+| S→C | `rt:subscribed` | `{ app, room, sockets, online, members }` |
+| S→C | `rt:presence` | `{ app, room, sockets, online, members }` |
+| C→S | `rt:unsubscribe` | `{ room }` |
+| S→C | `rt:event` | `{ app, room, event, data, by, at }` |
+| S→C | `rt:error` | `{ code, message }` |
+
+Room and event names: 1–64 chars from `A-Z a-z 0-9 . _ : -`.
+
+Server-initiated events:
+
+```http
+POST /app/notify/<app>
+x-rt-notify-secret: <RT_NOTIFY_SECRET_<APP>>
+Content-Type: application/json
+
+{ "room": "news", "event": "article.published", "data": { "id": "ART-1" }, "by": "system", "suppressIfOnline": false }
+```
+
+Delivery is `io.to("<app>:room:<room>")`. `suppressIfOnline: true` with `by`
+skips the broadcast when that member is already in the room (useful when the
+saver's own client emits a follow-up signal). Response:
+`{ success, broadcast }`.
+
+### Power Loop adapter (legacy, wire-compatible)
+
+Token payload: `{ sub: "<volunteerId>", name, user_type: "powerloop" }`.
+
+| Direction | Event | Payload |
+|---|---|---|
+| C→S | `powerloop:subscribe` | `{ teamId }` |
+| S→C | `powerloop:subscribed` | `{ teamId, socketCount, online, volunteers }` |
+| C→S | `powerloop:unsubscribe` | — |
+| C→S | `powerloop:local-save` | flag payload; requires subscription |
+| S→C | `powerloop:file-updated` | `{ teamId, updatedBy, timestamp, collections?, payments?, sops?, reports?, chat?, todo?, log?, restore?, months? }` |
+| S→C | `powerloop:online-count` | `{ teamId, online, volunteers }` |
+| C→S | `powerloop:request-pull` | → room broadcast `powerloop:pull-request` |
+| S→C | `powerloop:error` | `{ code, message }` |
+| S→C | `ai:update` | `{ volunteerId, chatId, text, status, updatedAt }` — target volunteer only |
+
+`updatedBy`/`timestamp` are always set by the server; flags and `months` are
+whitelisted/sanitized. Notify bridge returns `broadcast: false` when the saver
+is online (their client emits its own `local-save` after the HTTP save).
+
+All Power Loop volunteers share the room `powerloop:team:<teamId>`.
 
 ---
 
@@ -27,58 +98,33 @@ database, no files, no business logic.
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `PL_REALTIME_JWT_SECRET` | yes | Verifies socket JWTs minted by `socket-token.php`. Must match the PHP env value. |
-| `PL_POWERLOOP_NOTIFY_SECRET` | yes | Shared secret for `/app/powerloop/notify`. Must match PHP `PL_POWERLOOP_NOTIFY_SECRET`. |
-| `PL_AI_NOTIFY_SECRET` | no | Separate secret for `/app/ai/notify`; falls back to the powerloop secret. |
-| `PL_REALTIME_TEAM_ID` | no | Default team room (`default`). |
-| `PL_REALTIME_ALLOWED_ORIGINS` | no | Extra CORS origins (comma-separated). localhost on any port is always allowed. |
-| `PORT` | no | Local default 4100; cPanel/Passenger sets it automatically. |
-| `NODE_ENV` | no | `production` on the server. |
+| `RT_JWT_SECRET_<APP>` | per app | JWT verification secret |
+| `RT_NOTIFY_SECRET_<APP>` | per app | generic notify secret |
+| `RT_AI_NOTIFY_SECRET_<APP>` | no | separate AI bridge secret (Power Loop) |
+| `PL_REALTIME_JWT_SECRET` | legacy | Power Loop alias |
+| `PL_POWERLOOP_NOTIFY_SECRET` | legacy | Power Loop alias |
+| `PL_AI_NOTIFY_SECRET` | legacy | Power Loop AI alias |
+| `PL_REALTIME_TEAM_ID` | no | Power Loop default team (`default`) |
+| `RT_ALLOWED_ORIGINS` | no | extra CORS origins, comma-separated |
+| `PORT` | no | local 4100; cPanel/Passenger provides it |
+| `NODE_ENV` | no | `production` on the server |
 
 Generate secrets with `openssl rand -hex 32`. Never commit `.env`.
 
 ---
 
-## Event contract
+## Adding a new app (no code changes)
 
-Clients authenticate with a short-lived HS256 JWT from
-`https://pl.themidwayjourney.org/app/socket-token.php` containing
-`{ sub: <volunteerId>, name, user_type: "powerloop", iat, exp }`.
+1. Generate two secrets.
+2. Add env vars on the server:
+   `RT_JWT_SECRET_<APP>`, `RT_NOTIFY_SECRET_<APP>`; restart.
+3. In the app's backend, mint short-lived JWTs:
+   `{ sub: memberId, app: "<appId>", name }` signed HS256 with the app secret.
+4. Client connects to `wss://rt.themidwayjourney.org` path `/app/socket.io`,
+   then `rt:subscribe { room }` and handles `rt:event`.
+5. The app's server posts notifications with `x-rt-notify-secret`.
 
-All volunteers share one room per team: `powerloop:team:<teamId>`.
-
-| Direction | Event | Payload |
-|---|---|---|
-| C→S | `powerloop:subscribe` | `{ teamId }` |
-| S→C | `powerloop:subscribed` | `{ teamId, socketCount, online, volunteers }` |
-| C→S | `powerloop:unsubscribe` | — |
-| C→S | `powerloop:local-save` | flags (see below); requires subscription |
-| S→C | `powerloop:file-updated` | `{ teamId, updatedBy, timestamp, collections?, payments?, sops?, reports?, chat?, todo?, log?, restore?, months? }` |
-| S→C | `powerloop:online-count` | `{ teamId, online, volunteers }` |
-| C→S | `powerloop:request-pull` | → room broadcast `powerloop:pull-request` |
-| S→C | `powerloop:error` | `{ code: "INVALID_TEAM" \| "NOT_SUBSCRIBED", message }` |
-| S→C | `ai:update` | `{ volunteerId, chatId, text, status, updatedAt }` — only to that volunteer |
-
-`updatedBy` and `timestamp` are always set by the server (client values are
-ignored). Flags and `months` are whitelisted/sanitized on both broadcast paths.
-
-### Notify endpoints
-
-`POST /app/powerloop/notify` — header `x-powerloop-notify-secret`:
-
-```json
-{ "teamId": "default", "updatedBy": "v-0001", "payload": { "collections": true, "months": ["2026-12"] } }
-```
-
-`POST /app/ai/notify` — header `x-ai-notify-secret`:
-
-```json
-{ "volunteerId": "v-0001", "chatId": "000001", "text": "partial answer", "status": "writing", "updatedAt": "..." }
-```
-
-The powerloop notify route returns `{ "success": true, "broadcast": false }`
-when the saving volunteer already has an online socket (the client emits its own
-`local-save` after the HTTP save), and `broadcast: true` otherwise.
+No rooms, apps or handlers need to be registered in code.
 
 ---
 
@@ -86,80 +132,59 @@ when the saving volunteer already has an online socket (the client emits its own
 
 ```bash
 npm install
-cp .env.example .env      # fill the secrets
+cp .env.example .env      # fill secrets for at least one app
 npm run dev               # http://localhost:4100
-npm test                  # node:test contract suite
+npm test                  # 10 contract tests (multi-app isolation included)
 ```
 
-Health check: `curl http://localhost:4100/healthz`.
+Health: `curl http://localhost:4100/healthz`
+→ `{ ok, uptimeSec, apps, rooms, sockets, members }`.
 
 ---
 
 ## cPanel deployment (rt.themidwayjourney.org)
 
-1. Create the subdomain `rt.themidwayjourney.org` and enable AutoSSL.
-2. In **Setup Node.js App**: create an app
-   - Application root: this repo's folder (for example `pl-realtime`)
-   - Application URL: `rt.themidwayjourney.org`
-   - Application startup file: `app.js`
-   - Node version: 20 or newer
-3. Add the environment variables from the table above (cPanel UI or `.env` in
-   the app root).
-4. Run `npm install` (cPanel button or SSH) and restart the app.
+1. Subdomain `rt.themidwayjourney.org` + AutoSSL.
+2. **Setup Node.js App**: application root = this repo, startup file `app.js`,
+   Node 20+, application URL = the subdomain.
+3. Add the env vars (at minimum the Power Loop three).
+4. `npm install`, restart.
 5. Verify:
    - `curl https://rt.themidwayjourney.org/healthz`
-   - WebSocket preflight:
+   - `RT_JWT_SECRET_POWERLOOP=<secret> node tools/preflight.mjs wss://rt.themidwayjourney.org`
+     (expected: `Subscribe OK`).
 
-     ```bash
-     PL_REALTIME_JWT_SECRET=<same secret> node tools/preflight.mjs wss://rt.themidwayjourney.org
-     ```
-
-     Expected: `Subscribe OK: {...}`.
-
-If the app idles out or restarts, clients reconnect automatically; this is a
-notification channel, so no data is lost.
+Passenger may idle-restart the app; clients reconnect automatically. This is a
+notification channel — no data is lost.
 
 ---
 
-## Wiring the PHP app
+## Power Loop PHP wiring
 
-`socket-token.php` must sign realtime tokens with `PL_REALTIME_JWT_SECRET`
-(requested with `?audience=realtime`) while old client builds keep using the
-legacy audience. `api.php`, `register.php` and `ai-lib.php` read their notify
-targets from `PL_REALTIME_NOTIFY_URLS` / `PL_AI_NOTIFY_URLS`
-(comma-separated) so production can dual-notify during the migration window.
+`socket-token.php` signs `?audience=realtime` tokens with
+`PL_REALTIME_JWT_SECRET` (legacy audience keeps `CHAT_JWT_SECRET` for old app
+builds). `api.php`, `register.php`, `ai-lib.php` read notify targets from
+`PL_REALTIME_NOTIFY_URLS` / `PL_AI_NOTIFY_URLS` (comma-separated) so production
+can dual-notify during cutover. See
+`../../REALTIME-MIGRATION-PLAN.md`.
 
-See `../REALTIME-MIGRATION-PLAN.md` for the cutover sequence.
+## Security
 
-## Wiring the clients
-
-- Data Lab: `app/js/config.js` → `SOCKET_URL` (`wss://rt.themidwayjourney.org`),
-  token request adds `?audience=realtime`.
-- Field: `src/lib/api.ts` → `SOCKET_URL` (`VITE_SOCKET_URL` override) and the
-  same token audience parameter.
-
-Socket path stays `/app/socket.io` — no other client change.
-
----
-
-## Security notes
-
-- Only `user_type: "powerloop"` HS256 tokens are accepted; the algorithm is
-  pinned.
-- Notify endpoints require shared secrets (constant-time compare) and are the
-  only write surface.
+- HS256 pinned; secrets are per app; notify endpoints require constant-time
+  shared-secret checks.
+- Generic tokens must declare `app`; legacy Power Loop tokens must carry
+  `user_type: "powerloop"`; anything else is rejected.
 - Logs are JSON lines with ids/flags only — never tokens, keys or message text.
-- Presence is in-memory. This service is single-instance by design; if a second
-  instance is ever needed, replace room/presence broadcasting with the Redis
-  adapter.
+- Presence/rooms are in-memory; single instance by design. Multi-instance would
+  need the Redis adapter for both presence and broadcasts.
 
 ## Troubleshooting
 
 | Symptom | Check |
 |---|---|
-| `connect_error` AUTH_REQUIRED | Token audience/secret mismatch between PHP and this app |
-| `connect_error` AUTH_UNAVAILABLE | `PL_REALTIME_JWT_SECRET` not set on the server |
-| Health OK but clients offline | WebSocket blocked by proxy — preflight; polling fallback still works |
-| Notify returns 503 | Notify secret not configured |
-| Notify returns 401 | Secret mismatch with PHP env |
-| Empty online counts | Client never subscribed (check `powerloop:subscribe`) |
+| `connect_error` AUTH_REQUIRED | Token format/secret mismatch (generic tokens need the `app` claim) |
+| `connect_error` AUTH_UNAVAILABLE | No apps configured on the server |
+| Health OK but clients offline | WebSocket blocked — run preflight; polling fallback still works |
+| `/app/notify/<app>` 503 | `RT_NOTIFY_SECRET_<APP>` missing |
+| `/app/notify/<app>` 401 | Secret mismatch, or using another app's secret |
+| Empty presence | Client never called `rt:subscribe` / `powerloop:subscribe` |
