@@ -158,6 +158,28 @@ Health: `curl http://localhost:3000/healthz`
 Passenger may idle-restart the app; clients reconnect automatically. This is a
 notification channel — no data is lost.
 
+### Secrets on the MilesWeb panel (no env UI)
+
+The panel has no Environment Variables screen. GitHub deploys replace
+`deploys/current` on every push, so do **not** keep secrets inside the release
+folder. This repo loads env files in this order:
+
+1. `../.env` — the persistent `deploys/.env` (recommended)
+2. `../../.env` — the website root
+3. `.env` — the release folder (local/manual runs only)
+
+Create `deploys/.env` via File Manager:
+
+```
+RT_BASE_PATH=/rt
+RT_JWT_SECRET_POWERLOOP=<secret>
+RT_NOTIFY_SECRET_POWERLOOP=<secret>
+PL_REALTIME_TEAM_ID=default
+NODE_ENV=production
+```
+
+Then restart the app from the panel. The file survives future deploys.
+
 ---
 
 ## Path-mounted deployment (current MilesWeb panel)
