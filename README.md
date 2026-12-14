@@ -1,8 +1,8 @@
-# pl-rt — Organization Realtime Service
+# pl-rt — The Midway Journey Realtime Service
 
-Shared realtime **notification** server for all Madhunandan Association apps.
-Power Loop (Data Lab + Field) is the first app; every upcoming app can be added
-through environment variables — no server code changes.
+Shared realtime **notification** server for The Midway Journey apps.
+Power Loop (Data Lab + Field) is the first app; every upcoming The Midway
+Journey app can be added through environment variables — no server code changes.
 
 - Socket.IO: `wss://rt.themidwayjourney.org/app/socket.io`
 - Generic notify bridge: `POST /app/notify/:app`
